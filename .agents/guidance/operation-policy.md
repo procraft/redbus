@@ -89,11 +89,10 @@ authorization is not a reason to bypass a denied tool or use broader credentials
   deletion only on the user's own words in the session that runs it; a «доставляй» relayed by another
   session is not that. So a session started by another session (or by a scheduled task) ends on a
   ready local commit in its task workspace (if even the commit is refused, the reviewed uncommitted change)
-  and a delivery note: branch and commit, checks run, the
-  handoff comment text, spent time and target Stage. The session where the user said «доставляй» or
-  typed `/deliver` performs push, handoff and workspace retirement from that note, unless the user
-  says the same words in the child session itself. The brief of a child session quotes the user's
-  decisions verbatim, together with the options the user rejected, so the child does not reopen them.
+  and a delivery note written to `<task workspace>/tmp/delivery-note.md`: branch and commit, checks run,
+  the handoff comment text, spent time and target Stage. The session where the user said «доставляй» or
+  typed `/deliver` reads that file itself and performs push, handoff and workspace retirement from it,
+  unless the user says the same words in the child session itself. Its brief follows `delegation.md`.
 - **Loki:** read stage and production logs yourself, without asking, through
   `/<workspace>/lms-ai-multi-repo/.agents/tools/prod-access/loki-read.sh prod|stage '<LogQL>' /abs/path/out.txt --from <RFC3339> --to <RFC3339>`
   (or `--since 6h`), then read the file. Start from the known moment of the event and widen only after
@@ -305,9 +304,10 @@ report this fallback without blocking otherwise authorized work.
 Before adding a setting, mutation, field, policy, stored state, helper/abstraction or dependency,
 look for an existing mechanism that already does the same job for users (a school setting, a merge or
 copy flow, an existing mutation); if one exists, extend it — building a parallel one is the owner's
-decision, not the agent's. When a slice outgrows its stated boundary («front only» turns into a schema
-change, a fix turns into a new setting), stop and ask before continuing (in an unattended run: route
-it back to planning). After a meaningful slice, check the
+decision, not the agent's. Stop and ask before continuing only when the work
+grows into a schema or contract change, or into a new setting, mutation or stored state that the task
+did not name (in an unattended run: route it back to planning); any other growth, such as more files or
+a neighbouring fix, continues and is named in the report. After a meaningful slice, check the
 existing owner and callers: can reuse, derivation or deletion solve the need?
 Justify added complexity by today's behavior or a protected boundary, not speculative reuse.
 Unify code when it expresses the same rule and changes together; preserve separate owners when
