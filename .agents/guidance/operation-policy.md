@@ -76,18 +76,35 @@ authorization is not a reason to bypass a denied tool or use broader credentials
   `dev-tools/tunnel/pg-read.sh` (read) or `pg-write.sh` (ad hoc write, same arguments) with absolute
   paths. Never hand-assemble `psql`, env-file
   sourcing or variable names; never ask the user to paste a URL, password, token or other secret into
-  chat; never ask the user to run a git command the agent can run itself.
+  chat; never ask the user to run a git command the agent can run itself. Every user-run query costs the
+  user a context switch, so put all queries the investigation needs into one SQL file, try it on a local
+  database with the same schema when one is at hand so a typo does not cost a second round, and read its
+  `.out` yourself.
 - **Separate sessions:** when the user lists two or more independent items to do "в отдельных
   сессиях", use the client's native chat/task creation tool, one per item, with a self-contained
   prompt naming its repository and slot/worktree. If the client cannot create separate chats,
   provide ready-to-use prompts and state that limitation; do not substitute internal sub-agents
   for the user-requested chats.
-- **Loki:** read stage and production logs without asking (read-only transport: the `loki-prod`/
-  `loki-stage` MCP servers, `check-loki.sh`, `run-triage.sh`). Permission to read logs
-  does not authorize database access, changing environments or running a repair. When the user
-  runs the query, hand over
-  `/<workspace>/lms-ai-multi-repo/dev-tools/tunnel/loki.sh prod|stage '<LogQL>' /abs/path/out.txt --since 14d`
-  rather than a hand-built curl.
+- **Delivery from a child session:** the permission layer accepts a push, a ticket handoff or a
+  deletion only on the user's own words in the session that runs it; a «доставляй» relayed by another
+  session is not that. So a session started by another session (or by a scheduled task) ends on a
+  ready local commit in its task workspace (if even the commit is refused, the reviewed uncommitted change)
+  and a delivery note: branch and commit, checks run, the
+  handoff comment text, spent time and target Stage. The session where the user said «доставляй» or
+  typed `/deliver` performs push, handoff and workspace retirement from that note, unless the user
+  says the same words in the child session itself. The brief of a child session quotes the user's
+  decisions verbatim, together with the options the user rejected, so the child does not reopen them.
+- **Loki:** read stage and production logs yourself, without asking, through
+  `/<workspace>/lms-ai-multi-repo/.agents/tools/prod-access/loki-read.sh prod|stage '<LogQL>' /abs/path/out.txt --from <RFC3339> --to <RFC3339>`
+  (or `--since 6h`), then read the file. Start from the known moment of the event and widen only after
+  an empty result: a window of days ends in a gateway 504 on prod, and the entry refuses `--since`
+  over 3 days. The user's own clock is CET (MSK = CET+2); convert to UTC or pass an offset. The
+  `loki-prod`/`loki-stage` MCP servers, `check-loki.sh` and `run-triage.sh` remain the transport of the
+  runtime skills. Permission to read logs does not authorize database access, changing environments or
+  running a repair. Hand the user the same query through the user-run
+  `dev-tools/tunnel/loki.sh` (identical arguments) only when the agent entry is denied, never a
+  hand-built curl. Conveyor (`fix-bug-queue`) workers do not read production logs; their coordinator
+  routes such a need to the user.
 - **Processes:** inspect processes, ports and readiness without asking. This does not authorize
   killing, restarting or reconfiguring processes belonging to the user or another task.
 - **YouTrack comments:** when the user requests a comment, compose and post a concise factual comment
@@ -165,11 +182,26 @@ turn, a hundred sessions longer than eight hours), so:
 ## Respect developer time
 
 For new service/operator HTTP endpoints, use GET so the operator can invoke them in a browser,
-as requested by the user. Keep read-only requests free of side effects; for an operation that
+as requested by the user. Configure internal operator GET endpoints through request parameters,
+not new environment variables or deploy-time feature flags: the developer should not need a
+configuration change or another deployment to use the endpoint with different inputs. Keep
+credentials out of URLs, browser history, and logs; use the existing authentication mechanism.
+Avoid logging sensitive parameter values. Keep read-only requests free of side effects; for an operation that
 changes state, account for browsers, prefetchers, caches and retries that may repeat a GET, and
 explain the safeguards and risks when seeking the operation's authorization. Never put
 credentials in the URL, browser history or logs, and preserve explicit authorization for production
 changes.
+
+Do not make the developer watch a release. A change must reach every environment (production,
+stage, developer machines) without a remembered manual step: data backfills, rebuilds and other
+post-deploy work run themselves — in lms-back as a data evolution (`app/core/dataEvolution/`,
+registered by a SQL evolution) or an idempotent startup/periodic job — and a manual endpoint stays
+only for resuming or repeating. When something goes wrong, the system signals the developer instead
+of waiting to be checked: a failure must produce an actionable ERROR and an alert that reaches a
+human (Prometheus → Alertmanager → Telegram), and the earliest environment that can catch it should
+— prefer failing or alerting on the stage rollout over discovering it in production. A plan, contract
+or ticket handoff that still needs a manual post-deploy step must name why automation is impossible
+and how forgetting it would be detected.
 
 Before asking the developer for information or a manual command, use the conversation, repository,
 available read-only tools, and already granted authority to resolve what can be resolved safely.
@@ -189,6 +221,15 @@ with the editor tools, not `python3 - <<EOF` or `sed -i` scripts: those are arbi
 ask. Run one command per call from the working directory instead of `cd <dir>; a && b | c` chains,
 whose every part must match a rule. Use the exact form a rule names (`git fetch origin`, `make <target>`,
 `git -C` only when the directory differs).
+
+Calls that reach production or change shared state go out as one standalone command with absolute
+paths and nothing around it: `pg-read.sh`, `explain.sh`, `loki-read.sh`, `git push`, `rm`, `wt done`,
+`wt release`, `handoff.py --apply`. No `cd`, `;`, `&&`, `|`, `$(…)` or heredoc in the same call; the
+SQL file is written beforehand with the editor tool, and a check that should follow (`git status`,
+reading the `.out`) is the next call. The auto-mode classifier judges the whole call, so a harmless
+prefix turns an allowed command into a refused one. When a call is refused, do not hand it to the user
+at once: if it was not in this form, retry it once in this form. Hand the user the one command only
+after the correctly shaped call is refused too, and never retry an identical call.
 
 ## Existing E2E coverage during development
 
