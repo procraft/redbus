@@ -214,7 +214,8 @@ reference_findings() {
       for my $line (@lines) {
         if ($line =~ /^\s*(```|~~~)/) { $fenced = !$fenced; next; }
         next if $fenced;
-        while ($line =~ /\]\(([^)\s]+)\)/g) {
+        # One level of parentheses is part of the target: Expo route groups look like app/(sign-in)/x.md.
+        while ($line =~ /\]\(((?:[^()\s]|\([^()\s]*\))+)\)/g) {
           my $t = $1;
           next if $t =~ m{^(?:[a-z][a-z0-9+.-]*:|#|/|~)}i;
           $t =~ s/#.*$//; $t =~ s/:\d+(?:-\d+)?$//;

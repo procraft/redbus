@@ -68,6 +68,12 @@ Every `ReadmeAI.md` is a **current-state context card** for one code owner, not 
   `##` stating what the module owns, what it explicitly does not own (with a link to the owner), and
   when to read the document. The index shows exactly this paragraph, so write it as a routing rule,
   not as the first interesting fact.
+- **«Ловушки» come first.** A document over about 100 lines opens, right after the context card, with
+  `## Ловушки` (`## Pitfalls` in an English document): at most 40 lines listing what an agent would get
+  wrong from the code alone — a forbidden join or call, a lock or transaction that must wrap an
+  operation, a failure that stays silent, a side effect in another module. One or two lines each, with
+  the name of the section that explains it. It is not a summary and holds no rule of its own: every
+  entry points at a section below. The Claude Code hook shows this section with the context card.
 - **Sections are named by concept** («Каноническое членство», «Transaction locks»), never by ticket.
   A ticket id is inline provenance at most: `(SL-12903)`.
 - **Content is the current rule**: sources of truth, invariants, non-obvious entry points and flows,
