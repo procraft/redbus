@@ -26,8 +26,10 @@ utf8_locale="$(pick_utf8_locale)" || {
 export LC_ALL="$utf8_locale" LANG="$utf8_locale"
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
-repo_root="$(git -C "$script_dir/../.." rev-parse --show-toplevel)"
+# READMEAI_REPO_ROOT points the script at another checkout (tests, linting a repository from the workspace).
+repo_root="${READMEAI_REPO_ROOT:-$(git -C "$script_dir/../.." rev-parse --show-toplevel)}"
 index_file="$repo_root/ReadmeAI.index.md"
+baseline_file="$repo_root/ReadmeAI.lint-baseline"
 
 list_files() {
   git -C "$repo_root" ls-files --cached --others --exclude-standard -- '*ReadmeAI.md' \
@@ -137,11 +139,141 @@ generate() {
   done < <(list_files)
 }
 
+# reference_findings: prints "doc<TAB>kind<TAB>token" for every reference in a ReadmeAI.md that does not
+# resolve against the repository. Kinds: dead-path (a backticked file path), dead-link (a Markdown link
+# target), dead-identifier (a backticked camelCase/snake_case name that occurs in no non-Markdown file),
+# ephemeral-ref (a pointer to a file under the git-ignored .agents/proposals/). Fenced code blocks are
+# skipped; so are paths into another repository (`repos/...`, or a leading `lms-back/`-style name that is
+# not a directory here). Existence means "git lists it", so the verdict is the same on every machine.
+# A document opts a name out with `<!-- readme-lint-ignore: name other/path.sql -->` (external library,
+# another repository, production-only object). READMEAI_SKIP_IDENTIFIERS=1 skips the identifier scan.
+reference_findings() {
+  local words_file
+  words_file="$(mktemp "${TMPDIR:-/tmp}/readme-ai-words.XXXXXX")"
+  if [[ "${READMEAI_SKIP_IDENTIFIERS:-0}" != 1 ]]; then
+    git -C "$repo_root" grep --untracked -ohIE '[A-Za-z_][A-Za-z0-9_]{7,}' -- . ':(exclude)*.md' ':(exclude)ReadmeAI.lint-baseline' \
+      > "$words_file" 2>/dev/null || true
+  fi
+  list_files | perl -e '
+    use strict; use warnings;
+    my ($root, $words_file) = @ARGV;
+    my (%by_base, %known, %words);
+    open(my $ls, "-|", "git", "-C", $root, "ls-files", "--cached", "--others", "--exclude-standard") or die "git ls-files: $!";
+    # Existence is decided by the files git lists (tracked plus untracked and not ignored), never by the
+    # disk: an ignored local artifact or an attached sibling checkout must not change the verdict.
+    while (my $p = <$ls>) {
+      chomp $p; my ($b) = $p =~ m{([^/]+)$}; push @{$by_base{$b}}, $p;
+      $known{$p} = 1;
+      my $d = $p; $known{$d} = 1 while $d =~ s{/[^/]+$}{};
+    }
+    close $ls;
+    my $have_words = -s $words_file ? 1 : 0;
+    if ($have_words) {
+      open(my $w, "<", $words_file) or die "words: $!";
+      while (my $x = <$w>) { chomp $x; $words{$x} = 1; }
+      close $w;
+    }
+    sub normalize {
+      my @out;
+      for my $part (split m{/}, $_[0]) {
+        next if $part eq "" || $part eq ".";
+        if ($part eq "..") { return undef unless @out; pop @out; next; }
+        push @out, $part;
+      }
+      return join "/", @out;
+    }
+    sub exists_here {
+      my ($docdir, $t) = @_;
+      for my $candidate ($t, ($docdir eq "." ? () : "$docdir/$t")) {
+        my $n = normalize($candidate);
+        return 1 if defined $n && ($n eq "" || $known{$n});
+      }
+      return 0;
+    }
+    sub resolves {
+      my ($docdir, $t) = @_;
+      return 1 if exists_here($docdir, $t);
+      my ($b) = $t =~ m{([^/]+)$};
+      for my $p (@{$by_base{$b} || []}) { return 1 if $p eq $t || substr($p, -length("/$t")) eq "/$t"; }
+      return 0;
+    }
+    my %seen;
+    while (my $rel = <STDIN>) {
+      chomp $rel;
+      my $docdir = $rel =~ m{^(.*)/[^/]+$} ? $1 : ".";
+      open(my $fh, "<", "$root/$rel") or next;
+      my @lines = <$fh>; close $fh;
+      my %ignore;
+      for (@lines) { if (/<!--\s*readme-lint-ignore:\s*(.*?)\s*-->/) { $ignore{$_} = 1 for split /[\s,]+/, $1; } }
+      my $fenced = 0;
+      my $emit = sub {
+        my ($kind, $token) = @_;
+        return if $ignore{$token} || $seen{"$rel\t$kind\t$token"}++;
+        print "$rel\t$kind\t$token\n";
+      };
+      for my $line (@lines) {
+        if ($line =~ /^\s*(```|~~~)/) { $fenced = !$fenced; next; }
+        next if $fenced;
+        while ($line =~ /\]\(([^)\s]+)\)/g) {
+          my $t = $1;
+          next if $t =~ m{^(?:[a-z][a-z0-9+.-]*:|#|/|~)}i;
+          $t =~ s/#.*$//; $t =~ s/:\d+(?:-\d+)?$//;
+          next if $t eq "";
+          if ($t =~ m{(?:^|/)\.agents/proposals/.}) { $emit->("ephemeral-ref", $t); next; }
+          my ($link_head) = $t =~ m{^(?:\.\./)*([^/]+)/};
+          next if defined $link_head && ($link_head eq "repos" || ($link_head =~ /^(?:redbus|lms-[a-z-]+)$/ && !$known{$link_head}));
+          $emit->("dead-link", $t) unless exists_here($docdir, $t);
+        }
+        while ($line =~ /`([^`]+)`/g) {
+          my $t = $1; $t =~ s/^\s+|\s+$//g;
+          if ($t =~ m{^\.agents/proposals/\S+$}) { $emit->("ephemeral-ref", $t); next; }
+          (my $path = $t) =~ s/:\d+(?:-\d+)?$//;
+          $path =~ s{^\./}{};
+          if ($path =~ m{^[\w.\@-][\w.\@/-]*$} && $path =~ m{/} && $path =~ m{/[^/]*\.[A-Za-z][A-Za-z0-9]{0,7}$}) {
+            # A path that names another repository, or a workspace ADR from a downstream checkout, is not
+            # checkable here and is left alone.
+            my ($head) = $path =~ m{^([^/]+)/};
+            next if $head eq "repos" || ($head =~ /^(?:redbus|lms-[a-z-]+)$/ && !$known{$head});
+            next if $path =~ m{^docs/adr/} && !$known{"docs/adr"};
+            $emit->("dead-path", $path) unless resolves($docdir, $path);
+            next;
+          }
+          next unless $have_words;
+          (my $id = $t) =~ s/\(.*\)$//;
+          next unless $id =~ /^[A-Za-z_]\w*(?:(?:\.|#|::)[A-Za-z_]\w*)*$/;
+          for my $seg (split /\.|#|::/, $id) {
+            next if length($seg) < 8;
+            next unless $seg =~ /[a-z0-9][A-Z]/ || $seg =~ /^[a-z0-9]+(?:_+[a-z0-9]+)+$/;
+            $emit->("dead-identifier", $seg) unless $words{$seg};
+          }
+        }
+      }
+    }
+  ' "$repo_root" "$words_file" | LC_ALL=C sort -u
+  rm -f "$words_file"
+}
+
+# oversized_sections <file> <limit>: prints "count<TAB>largest lines<TAB>largest title" for H2 sections
+# longer than the limit; nothing when every section fits.
+oversized_sections() {
+  awk -v limit="$2" '
+    function flush(){ if (title != "" && n > limit) { count++; if (n > top) { top=n; top_title=title } } }
+    /^## / { flush(); title=$0; sub(/^## +/,"",title); n=0; next }
+    { n++ }
+    END{ flush(); if (count > 0) print count "\t" top "\t" top_title }
+  ' "$1"
+}
+
 # run_lint: structural checks from .agents/guidance/readme-ai.md. Warnings never fail; errors do.
-# READMEAI_MAX_LINES (default 400) is the hard cap, READMEAI_REVIEW_LINES (default 250) the review trigger.
+# READMEAI_MAX_LINES (default 1000) is the hard cap, READMEAI_REVIEW_LINES (default 600) the review
+# trigger, READMEAI_SECTION_LINES (default 80) the budget of one H2 section. Reference findings listed in
+# ReadmeAI.lint-baseline are known debt and only counted; outside the baseline a dead path, link or
+# proposals pointer is an error and an unknown identifier a warning (READMEAI_IDENTIFIER_ERRORS=1: error).
 run_lint() {
-  local max="${READMEAI_MAX_LINES:-400}" review="${READMEAI_REVIEW_LINES:-250}"
-  local rel file lines summary title card sections errors=0 warnings=0 h2 ticket_h2
+  local max="${READMEAI_MAX_LINES:-1000}" review="${READMEAI_REVIEW_LINES:-600}"
+  local section_max="${READMEAI_SECTION_LINES:-80}"
+  local rel file lines summary title card sections errors=0 warnings=0 h2 ticket_h2 oversized
+  local findings baseline known=0 resolved=0 kind token
   while IFS= read -r rel; do
     file="$repo_root/$rel"
     lines="$(wc -l < "$file" | tr -d ' ')"
@@ -151,10 +283,16 @@ run_lint() {
     h2="$(grep -cE '^## ' "$file" || true)"
     ticket_h2="$(grep -cE '^##+ .*\b[A-Z]{2,}-[0-9]+\b' "$file" || true)"
     if (( lines > max )); then
-      printf 'error: %s has %s lines (cap %s): split by code owner, see readme-ai.md\n' "$rel" "$lines" "$max"
+      printf 'error: %s has %s lines (cap %s): move reference material to a sibling file or split by code owner, see readme-ai.md\n' "$rel" "$lines" "$max"
       errors=$((errors+1))
     elif (( lines > review )); then
-      printf 'warning: %s has %s lines (review trigger %s): check for a child-module split\n' "$rel" "$lines" "$review"
+      printf 'warning: %s has %s lines (review trigger %s): move reference material to a sibling file or split by child module\n' "$rel" "$lines" "$review"
+      warnings=$((warnings+1))
+    fi
+    oversized="$(oversized_sections "$file" "$section_max")"
+    if [[ -n "$oversized" ]]; then
+      printf 'warning: %s has %s section(s) over %s lines (largest: «%s», %s): agents read by section, split the concept or cut history\n' \
+        "$rel" "${oversized%%$'\t'*}" "$section_max" "${oversized##*$'\t'}" "$(printf '%s' "$oversized" | cut -f2)"
       warnings=$((warnings+1))
     fi
     if [[ -z "$title" ]]; then
@@ -174,8 +312,47 @@ run_lint() {
       warnings=$((warnings+1))
     fi
   done < <(list_files)
-  printf 'ReadmeAI lint: %s error(s), %s warning(s).\n' "$errors" "$warnings"
+
+  findings="$(mktemp "${TMPDIR:-/tmp}/readme-ai-findings.XXXXXX")"
+  baseline="$(mktemp "${TMPDIR:-/tmp}/readme-ai-baseline.XXXXXX")"
+  reference_findings > "$findings"
+  if [[ -f "$baseline_file" ]]; then
+    grep -v '^#' "$baseline_file" | LC_ALL=C sort -u > "$baseline" || true
+  fi
+  while IFS=$'\t' read -r rel kind token; do
+    [[ -n "$rel" ]] || continue
+    # A file path either exists or not, so a new dead path fails. A name can belong to another
+    # repository or a library, so a new unknown identifier only warns unless the repository opts in.
+    if [[ "$kind" == dead-identifier && "${READMEAI_IDENTIFIER_ERRORS:-0}" != 1 ]]; then
+      printf 'warning: %s names `%s`, which occurs in no source file here: renamed or removed? An external name goes to <!-- readme-lint-ignore: ... -->\n' \
+        "$rel" "$token"
+      warnings=$((warnings+1))
+    else
+      printf 'error: %s references `%s` (%s): not found in the repository; fix the document or list an external name in <!-- readme-lint-ignore: ... -->\n' \
+        "$rel" "$token" "$kind"
+      errors=$((errors+1))
+    fi
+  done < <(LC_ALL=C comm -23 "$findings" "$baseline")
+  known="$(LC_ALL=C comm -12 "$findings" "$baseline" | wc -l | tr -d ' ')"
+  resolved="$(LC_ALL=C comm -13 "$findings" "$baseline" | wc -l | tr -d ' ')"
+  rm -f "$findings" "$baseline"
+
+  printf 'ReadmeAI lint: %s error(s), %s warning(s), %s baselined reference finding(s).\n' "$errors" "$warnings" "$known"
+  if (( resolved > 0 )); then
+    printf 'ReadmeAI lint: %s baseline entr(y/ies) no longer reproduce; shrink the debt with: make readme-lint-baseline\n' "$resolved"
+  fi
   (( errors == 0 ))
+}
+
+# run_lint_baseline: records the current reference findings as known debt. New findings then fail lint;
+# the file only ever shrinks by hand-fixing documents and regenerating.
+run_lint_baseline() {
+  {
+    printf '%s\n' '# GENERATED by `.agents/scripts/readme-ai-index.sh --lint-baseline`; known ReadmeAI reference debt.'
+    printf '%s\n' '# One finding per line: document<TAB>kind<TAB>token. Fix the document and regenerate; never add lines by hand.'
+    reference_findings
+  } > "$baseline_file"
+  printf 'Recorded %s reference finding(s) in %s\n' "$(grep -vc '^#' "$baseline_file" || true)" "$baseline_file"
 }
 
 run_check() {
@@ -228,6 +405,7 @@ run_hook() {
 case "${1:-}" in
   --check) run_check ;;
   --lint) run_lint ;;
+  --lint-baseline) run_lint_baseline ;;
   --hook) run_hook ;;
   "")
     generate > "$index_file"
@@ -235,7 +413,7 @@ case "${1:-}" in
     printf 'Generated %s\n' "$index_file"
     ;;
   *)
-    printf 'Unknown argument: %s (expected --check, --lint, --hook, or no argument)\n' "$1" >&2
+    printf 'Unknown argument: %s (expected --check, --lint, --lint-baseline, --hook, or no argument)\n' "$1" >&2
     exit 2
     ;;
 esac

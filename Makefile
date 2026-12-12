@@ -66,7 +66,7 @@ agent-adapters:
 agent-adapters-check:
 	.agents/scripts/sync-agent-adapters.sh --check
 
-.PHONY: readme-index readme-index-check readme-index-hook hooks
+.PHONY: readme-index readme-index-check readme-index-hook readme-lint readme-lint-baseline hooks
 readme-index:
 	bash .agents/scripts/readme-ai-index.sh
 
@@ -75,6 +75,12 @@ readme-index-check:
 
 readme-index-hook:
 	bash .agents/scripts/readme-ai-index.sh --hook
+
+readme-lint:
+	bash .agents/scripts/readme-ai-index.sh --lint
+
+readme-lint-baseline:
+	bash .agents/scripts/readme-ai-index.sh --lint-baseline
 
 hooks:
 	@current="$$(git config --local --get core.hooksPath || true)"; \
