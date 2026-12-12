@@ -245,7 +245,8 @@ reference_findings() {
           for my $seg (split /\.|#|::/, $id) {
             next if length($seg) < 8;
             next unless $seg =~ /[a-z0-9][A-Z]/ || $seg =~ /^[a-z0-9]+(?:_+[a-z0-9]+)+$/;
-            $emit->("dead-identifier", $seg) unless $words{$seg};
+            # A name right after an escape in a string literal ("\nmetric_name") is collected with the escape letter.
+            $emit->("dead-identifier", $seg) unless $words{$seg} || $words{"n$seg"} || $words{"t$seg"};
           }
         }
       }
