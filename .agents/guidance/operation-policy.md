@@ -302,8 +302,13 @@ decomposition agents. When delegation is unavailable, retain
 the same outcome/verification record and execute sequentially under the relevant repo rulebook;
 report this fallback without blocking otherwise authorized work.
 
-Before adding a policy, stored state, helper/abstraction or dependency, and after a meaningful
-slice, check the existing owner and callers: can reuse, derivation or deletion solve the need?
+Before adding a setting, mutation, field, policy, stored state, helper/abstraction or dependency,
+look for an existing mechanism that already does the same job for users (a school setting, a merge or
+copy flow, an existing mutation); if one exists, extend it — building a parallel one is the owner's
+decision, not the agent's. When a slice outgrows its stated boundary («front only» turns into a schema
+change, a fix turns into a new setting), stop and ask before continuing (in an unattended run: route
+it back to planning). After a meaningful slice, check the
+existing owner and callers: can reuse, derivation or deletion solve the need?
 Justify added complexity by today's behavior or a protected boundary, not speculative reuse.
 Unify code when it expresses the same rule and changes together; preserve separate owners when
 similar code has different reasons to change. Prefer clear contracts and fewer states over merely
