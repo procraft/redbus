@@ -79,6 +79,15 @@ Every `ReadmeAI.md` is a **current-state context card** for one code owner, not 
 - **Content is the current rule**: sources of truth, invariants, non-obvious entry points and flows,
   compatibility, transaction, retry, failure and rollout constraints, and links. State what holds now;
   version control keeps what held before — no «раньше было… теперь…».
+- **Write the rule, not a tour of the code.** Each entry is a rule, its reason (what breaks) and the place
+  in code (`Class.method`). Leave out what the reader sees by opening the file: lists of props, fields,
+  tabs or current consumers, and step-by-step retelling of a function. Keep an incident that explains
+  the rule («a bare prefix match listed every series folder»). A reference to a decision names where it
+  is recorded (an ADR path, a contract section), never «decision 9».
+- **One rule per paragraph.** A block of prose or one list item over 15 lines (or about 1800 characters)
+  is a lint warning: it hides several rules, and an agent reading by section skims it. Split it into
+  short paragraphs or list items; when a list of pitfalls outgrows a dozen entries, keep the costly
+  ones (data, money, access, production) and leave the rest to their sections.
 - **Rationale lives in an ADR.** A decision with real rejected alternatives goes to the workspace
   `docs/adr/` and is linked from the section; the section keeps the one-sentence consequence.
   Measurements and benchmark figures are at most one dated sentence, or belong to the ADR.

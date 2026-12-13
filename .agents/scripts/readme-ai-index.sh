@@ -266,14 +266,31 @@ oversized_sections() {
   ' "$1"
 }
 
+# long_blocks <file> <max lines> <max chars>: prints "count<TAB>largest lines<TAB>line number" for prose
+# blocks (a paragraph or one list item with its continuation lines) over either limit. Headings, tables,
+# fenced code and HTML comments end a block and are not counted.
+long_blocks() {
+  awk -v max_lines="$2" -v max_chars="$3" '
+    function flush(){ if (n > max_lines || chars > max_chars) { count++; if (n > top) { top=n; top_at=start } } n=0; chars=0 }
+    /^```/ { flush(); code = !code; next }
+    code { next }
+    /^[[:space:]]*$/ || /^#/ || /^\|/ || /^<!--/ { flush(); next }
+    /^[[:space:]]*([-*+]|[0-9]+[.)])[[:space:]]/ { flush() }
+    { if (n == 0) start = NR; n++; chars += length($0) }
+    END{ flush(); if (count > 0) print count "\t" top "\t" top_at }
+  ' "$1"
+}
+
 # run_lint: structural checks from .agents/guidance/readme-ai.md. Warnings never fail; errors do.
 # READMEAI_MAX_LINES (default 1000) is the hard cap, READMEAI_REVIEW_LINES (default 600) the review
-# trigger, READMEAI_SECTION_LINES (default 80) the budget of one H2 section. Reference findings listed in
+# trigger, READMEAI_SECTION_LINES (default 80) the budget of one H2 section, READMEAI_BLOCK_LINES (default 15)
+# and READMEAI_BLOCK_CHARS (default 1800) the budget of one paragraph or list item. Reference findings listed in
 # ReadmeAI.lint-baseline are known debt and only counted; outside the baseline a dead path, link or
 # proposals pointer is an error and an unknown identifier a warning (READMEAI_IDENTIFIER_ERRORS=1: error).
 run_lint() {
   local max="${READMEAI_MAX_LINES:-1000}" review="${READMEAI_REVIEW_LINES:-600}"
   local section_max="${READMEAI_SECTION_LINES:-80}"
+  local block_lines="${READMEAI_BLOCK_LINES:-15}" block_chars="${READMEAI_BLOCK_CHARS:-1800}" blocks
   local rel file lines summary title card sections errors=0 warnings=0 h2 ticket_h2 oversized
   local findings baseline known=0 resolved=0 kind token
   while IFS= read -r rel; do
@@ -295,6 +312,12 @@ run_lint() {
     if [[ -n "$oversized" ]]; then
       printf 'warning: %s has %s section(s) over %s lines (largest: «%s», %s): agents read by section, split the concept or cut history\n' \
         "$rel" "${oversized%%$'\t'*}" "$section_max" "${oversized##*$'\t'}" "$(printf '%s' "$oversized" | cut -f2)"
+      warnings=$((warnings+1))
+    fi
+    blocks="$(long_blocks "$file" "$block_lines" "$block_chars")"
+    if [[ -n "$blocks" ]]; then
+      printf 'warning: %s has %s paragraph(s) or list item(s) over %s lines / %s characters (largest: %s lines at line %s): one rule per paragraph\n' \
+        "$rel" "${blocks%%$'\t'*}" "$block_lines" "$block_chars" "$(printf '%s' "$blocks" | cut -f2)" "${blocks##*$'\t'}"
       warnings=$((warnings+1))
     fi
     if [[ -z "$title" ]]; then
