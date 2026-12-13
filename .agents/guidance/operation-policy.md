@@ -94,6 +94,13 @@ authorization is not a reason to bypass a denied tool or use broader credentials
   the handoff comment text, spent time and target Stage. The session where the user said «доставляй» or
   typed `/deliver` reads that file itself and performs push, handoff and workspace retirement from it,
   unless the user says the same words in the child session itself. Its brief follows `delegation.md`.
+- **Series authorization:** when the user authorizes a series in this session («чини и доставляй
+  следующие», «автономно до конца очереди»), each fix of that series that passed its review is delivered
+  through `deliver` without asking again, until the user cancels or the series ends: the list or queue the
+  user named is exhausted, or the session ends. It covers the
+  `deliver` steps for each fix (commit, push, handoff, retirement) and nothing else: production writes,
+  other repositories and acceptance runs still need their own words. Like any authorization it holds only
+  in the session where the user said it; 10–16 «да, доставляй» in one session were the cost without it.
 - **Loki:** read stage and production logs yourself, without asking, through
   `/<workspace>/lms-ai-multi-repo/.agents/tools/prod-access/loki-read.sh prod|stage '<LogQL>' /abs/path/out.txt --from <RFC3339> --to <RFC3339>`
   (or `--since 6h`), then read the file. Start from the known moment of the event and widen only after
@@ -130,6 +137,17 @@ turn, a hundred sessions longer than eight hours), so:
   context is above roughly 200k tokens and the next phase is long. Write the handoff artifact, then
   start fresh. Prefer a fresh session for `review-before-push` and `test-change` after a long
   implementation; a bounded review defined by an explicitly invoked workflow stays in its session.
+- A new task that builds on nothing done or decided in this session goes to a new session: sessions of
+  200–430 hours with up to 24 compactions mixed unrelated work into one commit. After the second
+  compaction, write the decisions taken so far (the user's words and the rejected options) to
+  `.agents/proposals/<ticket-or-topic>-decisions.md`, and keep passes still owed (cleanup, review,
+  handoff) as items of the task list so the next summary cannot drop them.
+- A scheduled or recurring watcher (release watch, reminder) has an end: it removes its own schedule once
+  it reports the final state («выложено», done) and its prompt names an expiry date. A release watcher that
+  reported «ВЫЛОЖЕНО» kept running about 60 more times. A reminder reaches the user through the client's
+  push notification, not only a chat line.
+- A monitor on a stream (log, build, queue) reports only threshold crossings and the final result; every
+  other line goes to a file read on demand, because each event lands in the context.
 - Delegate reading to `Explore` agents (or the client's read-only explorer): searches, call-site
   sweeps, and reading large files return a conclusion with `path:line`, not file dumps.
 - Keep browser sessions, screenshots, and log dumps inside a bounded worker; the coordinator receives
@@ -148,7 +166,8 @@ turn, a hundred sessions longer than eight hours), so:
   it, the wait timeout to 600 seconds too; keep the current 90-second timeout for incremental
   compilation. If the wait tool has a shorter cap, leave the same 600-second background task running
   and collect its completion through notifications or bounded waits. A wait timeout is not a build
-  failure: never cancel or restart the compilation merely because a wait call timed out.
+  failure: never cancel or restart the compilation merely because a wait call timed out. The one
+  exception is a single sbt build the user is waiting on (`repository-reference.md`, «Build and checks»).
 - Bound every test, build, lint, or check command so a hang ends on its own:
   - Put the bound inside the command (`timeout <sec> …`, sized at a few times the expected duration,
     for example 600 for a focused Jest run). A client's timeout that moves the command to the
