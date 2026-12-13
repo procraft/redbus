@@ -49,7 +49,8 @@ authorization is not a reason to bypass a denied tool or use broader credentials
 - **Local database reading:** read whenever necessary without asking. Resolve the actual endpoint:
   a localhost tunnel to stage/prod is not a local database. No implicit writes, migrations, fixture
   changes, clones, new databases or permission grants.
-- **Production database:** run a scoped read-only SQL batch through
+- **Production database:** for a bug of a concrete school or client, check the production data read-only
+  first and form code hypotheses after it. Run a scoped read-only SQL batch through
   `/<workspace>/lms-ai-multi-repo/.agents/tools/prod-access/pg-read.sh prod|stage /abs/path/query.sql`.
   Use the guarded launcher first when the requested data check fits a SELECT-only batch. The launcher's
   guard rejects transaction control and `SET`. The tool itself sets `ON_ERROR_STOP`, the read-only session
@@ -191,22 +192,15 @@ explain the safeguards and risks when seeking the operation's authorization. Nev
 credentials in the URL, browser history or logs, and preserve explicit authorization for production
 changes.
 
-Do not make the developer watch a release. A change must reach every environment (production,
-stage, developer machines) without a remembered manual step: data backfills, rebuilds and other
-post-deploy work run themselves — in lms-back as a data evolution (`app/core/dataEvolution/`,
-registered by a SQL evolution) or an idempotent startup/periodic job — and a manual endpoint stays
-only for resuming or repeating. When something goes wrong, the system signals the developer instead
-of waiting to be checked: a failure must produce an actionable ERROR and an alert that reaches a
-human (Prometheus → Alertmanager → Telegram), and the earliest environment that can catch it should
-— prefer failing or alerting on the stage rollout over discovering it in production. A plan, contract
-or ticket handoff that still needs a manual post-deploy step must name why automation is impossible
-and how forgetting it would be detected.
-
 Before asking the developer for information or a manual command, use the conversation, repository,
 available read-only tools, and already granted authority to resolve what can be resolved safely.
 Ask only for a material decision, missing fact, approval, or human-only action that actually blocks
 progress; do not ask the developer to repeat context, assemble arguments, or run a check the agent
 is authorized and able to run. Keep the request short and state why it is needed.
+
+Do not ask clients for a HAR file unless nothing else can work: they rarely provide one and the request
+costs support time. Build the diagnosis from Loki, Sentry, the database and your own reproduction; when
+data is missing, add logging on the backend or frontend.
 
 When a manual command or explicit-only skill invocation is unavoidable, provide one exact,
 copy-pasteable command with the resolved target, environment, flags, time window, and task
@@ -220,6 +214,10 @@ with the editor tools, not `python3 - <<EOF` or `sed -i` scripts: those are arbi
 ask. Run one command per call from the working directory instead of `cd <dir>; a && b | c` chains,
 whose every part must match a rule. Use the exact form a rule names (`git fetch origin`, `make <target>`,
 `git -C` only when the directory differs).
+
+The agent shell may be zsh, which does not word-split an unquoted `$VAR`: `git diff -- $PATHS` silently
+yields an empty patch. List paths literally (or `${=VAR}`) and check the result. zsh also reads `$var:x` as
+a modifier, so write `"${sha}:path"` before a colon; one unbraced refspec pushed garbage to master.
 
 Calls that reach production or change shared state go out as one standalone command with absolute
 paths and nothing around it: `pg-read.sh`, `explain.sh`, `loki-read.sh`, `git push`, `rm`, `wt done`,
@@ -340,6 +338,11 @@ tenants/shared resources, uncertainty and recoverability. A low-impact change ne
 benchmark; a brief rationale in the existing plan/review is enough. Technical categories and slowdown ratios
 are investigation signals, not automatic gates.
 
+Production hotspots (`db:site`, `pg_stat_statements`, Sentry) reach several sessions at once. Before
+writing a fix, `git fetch origin` and `git log --oneline -40 origin/master -- <module>`; if a fix already
+landed, implement only the remaining delta on top of it. Skipping this once discarded a full
+implement-review cycle.
+
 For a plausible material risk, record what improves, what must remain acceptable, the representative workload
 and known configuration, and the cheapest check that can decide the trade-off. Use existing objectives or
 operational deadlines; distinguish a baseline from a required budget and label unknowns rather than inventing
@@ -374,7 +377,8 @@ Use stable command forms and a tool's working-directory argument instead of chan
 Parallelize agents only up to the machine's build capacity: overload produced flaky tests and manual
 reruns, so the sbt gate caps concurrent JVMs and waits on low CPU idle or free memory (not on load
 average, which on macOS counts Spotlight and short-lived processes and overstates the load). The sbt gate in `back-sbt.sh` waits instead of failing, so a queued build is
-the normal signal to stop adding workers.
+the normal signal to stop adding workers. The gate is for concurrent builds: a single build the user is
+waiting on skips it (`repository-reference.md`, «Build and checks»).
 Run ordinary workspace commands in the sandbox; escalate only when technically necessary. When
 escalation is unavoidable, use a narrow reusable rule where safe, not a global shell/SQL allowance.
 
