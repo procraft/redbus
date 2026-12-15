@@ -101,6 +101,8 @@ authorization is not a reason to bypass a denied tool or use broader credentials
   `deliver` steps for each fix (commit, push, handoff, retirement) and nothing else: production writes,
   other repositories and acceptance runs still need their own words. Like any authorization it holds only
   in the session where the user said it; 10–16 «да, доставляй» in one session were the cost without it.
+  Offer it yourself: when you ask for delivery the second time in a session and the same list still has fixes
+  ahead, one of the answers is «выложи и дальше сам», with the remaining tickets named. One offer per list.
 - **Loki:** read stage and production logs yourself, without asking, through
   `/<workspace>/lms-ai-multi-repo/.agents/tools/prod-access/loki-read.sh prod|stage '<LogQL>' /abs/path/out.txt --from <RFC3339> --to <RFC3339>`
   (or `--since 6h`), then read the file. Start from the known moment of the event and widen only after
@@ -376,6 +378,12 @@ Block demonstrated material user/operational harm, a violated agreed budget, or 
 increase without effective mitigation. A slowdown within the budget can be an acceptable price for simplicity
 or correctness: state the trade-off, and stop when sufficient evidence supports it. Do not optimize merely to
 beat the baseline or continue checks that cannot change the delivery decision.
+
+When load, data volume or write frequency is the reason for a change, measure that cost on the real contour
+before writing code, and report instead of building when it is negligible. When a change ships in several
+releases, review the whole plan, including the last release's risks, before delivering the first one: a first
+release that is useless alone waits for that verdict. SL-14335 went to master and was reverted within the hour
+because a one-minute `pg_stat_statements` query (0.004% of DB time) and the review of release 2 came after the push.
 
 Bounded residual performance uncertainty may be handled by an already available, authorized limited rollout
 with an owner, observable stop threshold and effective disable/rollback path. Record these briefly where the
